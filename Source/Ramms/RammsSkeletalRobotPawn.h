@@ -9,6 +9,7 @@
 class UCameraComponent;
 class USkeletalMeshComponent;
 class USpringArmComponent;
+class URammsNineAxisIMUComponent;
 
 /**
  * A robot whose body is one skeletal mesh simulating its physics asset in Chaos (BP_RammpGen1_Ramms,
@@ -45,7 +46,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Robot|Camera")
 	UCameraComponent* GetBackCamera() const { return BackCamera; }
 
+	UFUNCTION(BlueprintPure, Category = "Robot|Sensors")
+	URammsNineAxisIMUComponent* GetIMU() const { return IMU; }
+
 private:
+	/** 9-axis IMU (accelerometer, gyroscope, magnetometer) on the body; its readings show in the
+	 *  control panel's "IMU" section. Move it in the Blueprint to mount it elsewhere on the chair. */
+	UPROPERTY(Category = "Robot|Sensors", VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<URammsNineAxisIMUComponent> IMU;
+
 	/** Root: the robot's skeletal mesh, simulating physics. */
 	UPROPERTY(Category = "Robot", VisibleDefaultsOnly, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USkeletalMeshComponent> Mesh;

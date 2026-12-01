@@ -1,0 +1,85 @@
+{
+  "_comment": [
+    "Environment presets for the RAMMP Gen1 MuJoCo chair. One map per preset: /Game/Maps/Env/Map_Env_<Name>.",
+    "Each preset is a 6 m x 2 m test lane (the chair starts at its head, facing +X) set into a floor of the same material.",
+    "material: a Fab Megascans surface already in the repo (Content/Fab/Megascans/Surfaces). Nothing is downloaded.",
+    "terrain: the height generator and its settings, in metres (make_environment_heights.py).",
+    "friction: MuJoCo sliding / torsional / rolling. Applied to the floor around the lane; the lane's heightfield",
+    "  uses MuJoCo's default (1, 0.005, 0.0001) because AMjHeightfieldActor has no friction setting yet.",
+    "imu: settings for the chair's 9-axis IMU (URammsNineAxisIMUComponent), the same in every environment by default",
+    "  so the IMU differences come from the ground. Defaults follow the ICM-20948 at 100 Hz as the real logger runs it",
+    "  (RAMPPage repo: S3Pro_ICM20948_Sender.ino)."
+  ],
+  "lane": {"length_m": 6.0, "width_m": 2.0, "heightfield_resolution": 640},
+  "imu_defaults": {
+    "update_rate_hz": 100.0,
+    "accel_noise_std_dev_cm_s2": 2.3,
+    "gyro_noise_std_dev_deg_s": 0.15,
+    "mag_noise_std_dev_ut": 0.3
+  },
+  "environments": [
+    {
+      "name": "IndoorConcrete",
+      "label": "Indoor - smooth concrete",
+      "material": "/Game/Fab/Megascans/Surfaces/Smooth_Concrete_ugkjbgplw/Medium/ugkjbgplw_tier_2/Materials/MI_ugkjbgplw",
+      "terrain": {"type": "noise", "relief": 0.0005, "scale_cells": 20},
+      "friction": [0.9, 0.005, 0.0001]
+    },
+    {
+      "name": "IndoorWood",
+      "label": "Indoor - wood floor",
+      "material": "/Game/Fab/Megascans/Surfaces/Worn_Wooden_Floor_ugcwcevaw/Medium/ugcwcevaw_tier_2/Materials/MI_ugcwcevaw",
+      "terrain": {"type": "tiles", "tile_x": 1.2, "tile_y": 0.14, "joint": 0.003, "joint_depth": 0.001, "lift": 0.0005, "running_bond": true},
+      "friction": [0.6, 0.005, 0.0001]
+    },
+    {
+      "name": "IndoorCarpet",
+      "label": "Indoor - carpet",
+      "material": "/Game/Fab/Megascans/Surfaces/Plush_Carpet_umonbbqdy/Medium/umonbbqdy_tier_2/Materials/MI_umonbbqdy",
+      "terrain": {"type": "noise", "relief": 0.002, "scale_cells": 3},
+      "friction": [1.1, 0.01, 0.003]
+    },
+    {
+      "name": "Sidewalk",
+      "label": "Outdoor - concrete sidewalk tiles",
+      "material": "/Game/Fab/Megascans/Surfaces/Dirty_Sidewalk_Tiles_ugxjcdpn/Medium/ugxjcdpn_tier_2/Materials/MI_ugxjcdpn",
+      "terrain": {"type": "tiles", "tile_x": 0.6, "tile_y": 0.6, "joint": 0.01, "joint_depth": 0.005, "lift": 0.006, "running_bond": false},
+      "friction": [0.9, 0.005, 0.0001]
+    },
+    {
+      "name": "Asphalt",
+      "label": "Outdoor - asphalt",
+      "material": "/Game/Fab/Megascans/Surfaces/Road_Asphalt_rh0ribp0/Medium/rh0ribp0_tier_2/Materials/MI_rh0ribp0",
+      "terrain": {"type": "rough", "relief": 0.003, "potholes": 0},
+      "friction": [0.9, 0.005, 0.0001]
+    },
+    {
+      "name": "DamagedAsphalt",
+      "label": "Outdoor - damaged asphalt with potholes",
+      "material": "/Game/Fab/Megascans/Surfaces/Damaged_Asphalt_vizhdcz/Medium/vizhdcz_tier_2/Materials/MI_vizhdcz",
+      "terrain": {"type": "rough", "relief": 0.02, "potholes": 8},
+      "friction": [0.85, 0.005, 0.0001]
+    },
+    {
+      "name": "Cobblestone",
+      "label": "Outdoor - cobblestone",
+      "material": "/Game/Fab/Megascans/Surfaces/Cobblestone_tbjjai0s/Medium/tbjjai0s_tier_2/Materials/MI_CobbleStone",
+      "terrain": {"type": "cobbles", "stone": 0.12, "joint": 0.015, "relief": 0.02},
+      "friction": [0.8, 0.005, 0.0001]
+    },
+    {
+      "name": "Grass",
+      "label": "Outdoor - lawn grass",
+      "material": "/Game/Fab/Megascans/Surfaces/Lawn_Grass_tkynejer/Medium/tkynejer_tier_2/Materials/MI_tkynejer",
+      "terrain": {"type": "noise", "relief": 0.03, "scale_cells": 35},
+      "friction": [0.7, 0.01, 0.005]
+    },
+    {
+      "name": "Rubble",
+      "label": "Outdoor - grass and rubble",
+      "material": "/Game/Fab/Megascans/Surfaces/Grass_And_Rubble_pjwey0/High/pjwey0_tier_1/Materials/MI_pjwey0",
+      "terrain": {"type": "rough", "relief": 0.04, "potholes": 4, "chatter": 0.008},
+      "friction": [0.75, 0.01, 0.003]
+    }
+  ]
+}

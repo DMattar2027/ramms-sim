@@ -10,6 +10,7 @@ MuJoCo models of the RAMMP Gen1 base, built from its Unreal assets (the public r
 | `build_rammp_gen1_mjcf.py` | Writes the models and scenes from the dumps, each with the Gen3 arm (`../gen3_2f85/gen3_2f85_fixed.xml`) on its seat; every placeholder value is in `PARAMS` at the top. The seat and the arm splice come from `../rammp_seat_arm.py`, which RAMMP Gen2's model uses too |
 | `rammp_gen1.xml`, `rammp_gen1_scene.xml` | The robot, and the robot on a floor facing a 15 cm curb (generated) |
 | `rammp_gen1_powered_front.xml`, `rammp_gen1_powered_front_scene.xml` | The same with hub motors on the front omni wheels (generated) |
+| `make_rough_scene.py` | Writes `*_rough_scene.xml` for both models: a 4 m cobblestone strip (domed setts, recessed joints) then 4 m of broken, bumpy ground with potholes, as MuJoCo heightfields (`meshes/hfield_*.bin`); `--stone`, `--joint`, `--relief`, `--rough`, `--seed` |
 | `meshes/omni_*_roller.stl` | The omni wheels' rollers (generated) |
 | `check_rammp_gen1.py` | Headless checks of both models: each stands on all six wheels, every motor moves the way the model says, and the linkages stay closed |
 | `curb_sequence.py` | The curb crossing, up or down, for either model: a scripted stop-and-step sequence, optionally rendered to a clip |
@@ -23,6 +24,8 @@ python mujoco/rammp_gen1/check_rammp_gen1.py
 python mujoco/rammp_gen1/curb_sequence.py --variant powered_front --dir up [--height 0.15] [--stance -14 9 0] [--clip climb.mp4]
 python mujoco/rammp_gen1/export_curb_config.py [--variant powered_front]   # after the model changes; then Scripts/rammp_gen1_mujoco/make_rammp_gen1_pawn.py
 python -m mujoco.viewer --mjcf=mujoco/rammp_gen1/rammp_gen1_scene.xml
+python mujoco/rammp_gen1/make_rough_scene.py [--relief 0.02] [--rough 0.03] [--check]
+python -m mujoco.viewer --mjcf=mujoco/rammp_gen1/rammp_gen1_powered_front_rough_scene.xml
 ```
 
 The builder and the checks need `mujoco` and `numpy`; `--clip` also needs `imageio-ffmpeg` and `Pillow`.

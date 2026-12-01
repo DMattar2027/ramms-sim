@@ -6,6 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "RammsNineAxisIMUComponent.h"
 
 const FName ARammsSkeletalRobotPawn::MeshComponentName(TEXT("VehicleMesh"));
 
@@ -51,4 +52,8 @@ ARammsSkeletalRobotPawn::ARammsSkeletalRobotPawn(const FObjectInitializer& Objec
 
 	BackCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("Back Camera"));
 	BackCamera->SetupAttachment(BackSpringArm);
+
+	// 9-axis IMU on the chassis, at the body's origin (sensors look along local +X).
+	IMU = CreateDefaultSubobject<URammsNineAxisIMUComponent>(TEXT("IMU"));
+	IMU->SetupAttachment(Mesh);
 }

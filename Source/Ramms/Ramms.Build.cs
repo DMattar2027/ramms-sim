@@ -26,6 +26,10 @@ public class Ramms : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "RammsUI" });
 
+		// The 9-axis IMU (RammsNineAxisIMUComponent) extends the RammsCore IMU and contributes
+		// its readings to the robot's control surface (RammsControl types).
+		PrivateDependencyModuleNames.AddRange(new string[] { "RammsCore", "RammsControl" });
+
 		// Pixel Streaming: RAMMS swaps the default streamer's video producer to
 		// the viewport MediaCapture path (see doc/PIXEL_STREAMING_PLAN.md).
 		// The stock backbuffer producer pushes EVERY Slate window's backbuffer,
