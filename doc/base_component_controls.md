@@ -196,8 +196,33 @@ API (`BlueprintCallable`, also the `IRammsControlSurfaceProvider` /
 Values are clamped to the axis range; unknown ids are refused. Sources are
 arbitrated: Autonomy > Remote > local (Keyboard / Gamepad / Touch) > Script,
 and a Remote / Autonomy command holds its axis over local input for
-`ExternalHoldSeconds` (0.3 s). Releasing a Continuous axis springs it to its
-default; releasing a Position axis stops holding the target (`ReleaseMotor`).
+`ExternalHoldSeconds` (0.3 s; equal or lower sources yield at once). Releasing
+a Continuous axis springs it to its default; releasing a Position axis stops
+holding the target (`ReleaseMotor`).
+
+**The drive deadman.** A Continuous or Velocity control held by a Remote or
+Autonomy source springs back once nothing has been heard from that source on
+the surface for `DeadmanSeconds` (0.3 s, a class default) plus a grace of the
+last two frames. Heard means any command from that source the surface applied
+-- a set, a trigger, a release, of any control -- so it is per source, not per
+control: a client sending each control in its own request at 3 frames a second
+is still there. Springing back, a Continuous control goes as a release from
+its source would (contributor `ReleaseControl`, else `ApplyControl(Default)`; a
+raw torque motor is commanded its default); a Velocity control (a raw speed
+motor in the low-level mode) is commanded its default, 0, rather than released,
+since a released speed servo may coast and MuJoCo's `<velocity>` cannot let go.
+Either way the hold goes and local input takes over. Untouched: Keyboard,
+Gamepad, Touch and Script commands; the robot's own commands
+(`SetControlInternal`: drive-mode stances, the Gen1 crossing's arm hold);
+Position, Enum, Action and Text controls; a control another source took over;
+one a drive-mode switch moved to another contributor (the mode that stood down
+zeroed it). The deadman runs on real time on the core ticker, so it also
+springs back while the world is paused. `Source` is chosen by the caller (any
+Remote Control client can send as Autonomy), and Remote Control has no client
+identity, so clients sending as the same source keep each other alive.
+`ExternalHoldSeconds` (Blueprint-writable) and `DeadmanSeconds` are both used
+within 0.1-2 s. Reports: `LogRammsControlSurface`. Tests:
+`Ramms.Control.Deadman.*`.
 Every surface registers with `RammsUISubsystem` (ramms-ui) on BeginPlay —
 `GetAllControlSurfaces()` / `FindControlSurfaceByRobotName()`, or from Python
 `unreal.RammsRobotControlSurfaceComponent.find_control_surfaces(any_actor)` —
@@ -302,14 +327,16 @@ keyboard key) as source `Gamepad`, otherwise `Keyboard`.
 
 | Keys | Action | Binds to |
 |---|---|---|
-| W / S, A / D, Q / E; left stick, right stick X | `IA_Ramms_DriveStick` (3-D, Stick) | `drive.forward` (W / S, stick Y); X (A / D, stick X) the mode's pair: `drive.turn` on a differential drive, `drive.strafe` on a holonomic one; Z (Q / E, right stick X, a twist) `drive.turn` where X does not turn |
+| W / S, A / D, Q / E; left stick, RB + right stick X | `IA_Ramms_DriveStick` (3-D, Stick) | `drive.forward` (W / S, stick Y); X (A / D, stick X) the mode's pair: `drive.turn` on a differential drive, `drive.strafe` on a holonomic one; Z (Q / E, RB + right stick X, a twist) `drive.turn` where X does not turn |
+| right stick (no shoulder button held) | `IA_Ramms_CameraLook` (2-D) | `camera.orbit_yaw` / `camera.orbit_pitch`: orbits the active camera, or looks around with a first-person one |
+| LB, RB | `IA_Ramms_PadLift` / `IA_Ramms_PadTwist` | nothing: chords that, held, move the right stick off the camera onto the lifts (LB) or the twist (RB) |
 | Tab, View | `IA_Ramms_DriveMode` | `drive.mode` (next mode in the selector's `CycleModeIds`) |
 | Enter, A | `IA_Ramms_CurbCross` | `curb.assist` (curb assist on/off: with it on, drive at a curb to cross it; the panel's "Cross the curb ahead" is `curb.negotiate`) |
 | End held, B held (0.5 s) | `IA_Ramms_CurbStop` | `curb.abort` |
 | d-pad | `IA_Ramms_SeatJog` (2-D) | `seat.jog_fore_aft` / `seat.jog_up` |
 | X held (0.5 s) | `IA_Ramms_SeatReset` | `seat.reset` |
 | E / Q | `IA_Ramms_LinkageHeight` | `linkage.*.height` (6 cm/s); only the linkage pawn binds it, and Q / E's twist turns nothing on its differential drive |
-| Y / H, T / B, Z / X, C / V; right stick Y (A), RT / LT (B), RB / LB (C) | `IA_Ramms_MotorGroupA..D` | per family: cranks / hips (0.6 rad/s), chair elevators / translators / caster arms |
+| Y / H, T / B, Z / X, C / V; LB + right stick Y (A), RT / LT (B), LB + right stick X (C) | `IA_Ramms_MotorGroupA..D` | per family: cranks / hips (0.6 rad/s), chair elevators / translators / caster arms |
 | N / Y, Home / right stick click | `IA_Ramms_CameraNext` / `CameraReset` | `camera.next` / `camera.reset` |
 | I / K, J / L, U / O | `IA_Ramms_ArmMove` (3-D) | `arm.forward` / `arm.strafe` / `arm.up` |
 | ← →, ↑ ↓, M / . | `IA_Ramms_ArmRotate` (3-D) | `arm.yaw` / `arm.pitch` / `arm.roll` |
@@ -317,12 +344,34 @@ keyboard key) as source `Gamepad`, otherwise `Keyboard`.
 | [ , ] , G | `IA_Ramms_Gripper*` | `gripper.open` / `close` / `toggle` |
 | P / Menu, Backspace, / | `IA_Ramms_SimPause` / `SimReset` / `SimStep` | `sim.pause` / `sim.reset` / `sim.step` |
 | 1 – 7 | `IA_Ramms_SimDebug1..7` | `sim.debug.*` |
+| F, left stick click | `IA_Ramms_EStop` | `safety.estop` (the emergency stop) |
+| = held (1 s) | `IA_Ramms_EStopReset` | `safety.reset` |
+| Page Down | `IA_Ramms_PowerLoss` | `safety.power_loss` (Cut power: a simulated power loss) |
+| Page Up held (1 s) | `IA_Ramms_PowerRestore` | `safety.power_restore` |
+
+The four stops are in every family's map (each robot with a robot base publishes
+them: its control surface's Safety group). Setting one is a press; undoing one is
+a key held for a second, so neither happens from a key brushed in passing. No
+gamepad button is free to hold for a reset: reset a pad's stop at the keyboard or
+on the HUD, whose panel tray carries them in two places, each showing the one of
+its pair the stop state allows (E-stop or Reset E-stop, Cut power or Restore
+power), and whose Safety tab has all four (the status strip shows the stop
+state). A stop set at the robot's own controls (a key, the pad, a HUD button) is
+undone at any of them and nowhere else, but for the console's developer override
+(`Ramms.Stop.Reset`, `Ramms.Stop.PowerRestore`). What counts is the entry, not the
+source a caller names: a Blueprint, Remote Control, Python or ramms-tools'
+`--source Gamepad` is asked as a script for the stops, and so is an action fed by
+`ControlInput`'s `InjectAction`; only a real key or button (and the HUD's buttons)
+reach the robot through `IRammsControlSink::TriggerAtControls`.
 
 Gamepad buttons use their Xbox names (PlayStation: A Cross, B Circle, X
-Square, Y Triangle, View Create, Menu Options). The sticks carry their own dead
-zones in the context (radial 0.15 on the left stick, axial on the right X,
-full at 0.95), because Enhanced Input ignores `DefaultInput.ini`'s legacy
-`AxisConfig` dead zones. The drive stick is one 3-D action so that a 3-axis
+Square, Y Triangle, View Create, Menu Options; LB L1, RB R1). The shoulder
+buttons are chords: Enhanced Input's `ChordAction` trigger on the lift and
+twist mappings, and a `ChordBlocker` on the camera's, so while one is held the
+right stick moves what it names and not the camera. The sticks carry their own
+dead zones in the context (radial 0.15 on the left stick and on the right one
+as the camera's, axial on a right-stick axis on its own, full at 0.95), because
+Enhanced Input ignores `DefaultInput.ini`'s legacy `AxisConfig` dead zones. The drive stick is one 3-D action so that a 3-axis
 joystick or a space mouse maps onto the same action. `DA_RammsInput_Rider`
 binds the drive, its modes, the curb crossing, the seat, the cameras and the
 simulation, with no motor groups; give a pawn's `DriveModeSelector` a
@@ -421,7 +470,7 @@ on the video (the forwarded click focuses it).
 | Input | Action |
 |---|---|
 | **N** | next camera (Follow → Top → …); `CameraNames` lists the cycle in order and `[0]` is the start camera (without it: authored cameras first, runtime-added last) |
-| **Right-drag** (or left-drag, `bAlsoOrbitWithLeftDrag`) | orbit: yaw / pitch the active camera's spring arm (`OrbitSensitivity` °/px, pitch clamped to `[MinPitch, MaxPitch]` = [−85°, 15°]) |
+| **Right-drag** (or left-drag, `bAlsoOrbitWithLeftDrag`), **right stick** | orbit: yaw / pitch the active camera's spring arm (`OrbitSensitivity` °/px; the stick through `camera.orbit_*` at `ControlOrbitRateDegPerSec`, 90 °/s), pitch clamped to `[MinPitch, MaxPitch]` = [−85°, 15°]. A first-person camera -- on an arm authored at no length, such as the seat's `SeatEyeCamera` at the occupant's eyes -- looks around instead: `[FirstPersonMinPitch, FirstPersonMaxPitch]` = [−70°, 50°], and no zoom |
 | **Mouse wheel** | zoom: one wheel click = one step of `ZoomStepFraction` (8 %) of the current arm length (or a fixed `ZoomStep` with `bZoomProportional` off) × `ZoomSensitivity`; the arm eases toward it at `ZoomInterpSpeed` (10/s; 0 = instant) within `[MinArmLength, MaxArmLength]` = [60, 1500] cm. A physical click arrives as a burst of wheel events (macOS smooth scrolling: ~16 for one line), so a burst counts as one step: a new step starts after the wheel was idle for `ZoomIdleGap` (0.08 s), or when `ZoomRepeatDelay` (0.3 s) has passed since the last step (a held wheel repeats at ~3 steps/s) — that burst is why the old 40 cm-per-event zoom jumped metres per click. Tune `ZoomSensitivity` / `ZoomStepFraction` / `ZoomRepeatDelay` on the `CameraControl` component |
 | **Home** | reset the active arm to its authored rotation/length |
 
@@ -497,20 +546,12 @@ Ready-made chains: `Scripts/pie_tests/base_component/`.
 
 ### 4. Remote Control API (HTTP, `:30010`; Web UI on `:30000`)
 
-Every function above is `BlueprintCallable`, so it is callable through the
-Remote Control API on a running PIE / `-game` instance:
-
-```http
-PUT http://127.0.0.1:30010/remote/object/call
-{
-  "objectPath": "/Game/Maps/UEDPIE_0_Map_Demo.Map_Demo:PersistentLevel.BP_RammpGen1_Ramms_C_0.RammsDifferentialDriveController",
-  "functionName": "SetExternalDriveInput",
-  "parameters": { "Input": { "X": 0.0, "Y": 1.0 } }
-}
-```
-
-or, preferably, through the control surface (`GetControlSurfaceJson` lists
-the ids and ranges) — `Plugins/RammsCore/Scripts/unreal_remote/control_surface.py`
+Only allow-listed functions (`Config/DefaultRemoteControl.ini`; see
+[remote_and_scripting.md](remote_and_scripting.md)) can be called through the
+Remote Control API on a running PIE / `-game` instance. For driving, that is
+the control surface: `GetControlSurfaceJson` lists the ids and ranges, and a
+held command must be re-sent (the drive deadman springs it back about 0.3 s
+after its source goes quiet). `Plugins/RammsCore/Scripts/unreal_remote/control_surface.py`
 wraps it:
 
 ```python

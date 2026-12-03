@@ -2,12 +2,24 @@
 
     unreal._ramms_rammp_gen1_op = "<op> [args]"; then run this file in the editor (run_rammp_gen1_checks.sh does both)
 
-  begin                      open Map_RammpGen1Curb_URL and start PIE
-  end                        stop PIE
+  begin [map]                open Map_RammpGen1Curb_URL (or the map given: a public curb map, /Game/Maps/Curb/...) and
+                             start PIE with RAMMP Gen1 (ramms.Robot rammp_gen1, which a map started through
+                             ARammsRobotGameMode spawns; its own map's game mode spawns it anyway)
+  end                        stop PIE (and clear ramms.Robot)
   state                      the chassis's position and attitude, every motor, the lift controls
   set <control id> <value>   a control-surface command (source Remote)
   trigger <control id>       a control-surface action (curb.negotiate, curb.abort)
+  estop | reset | power_loss | power_restore
+                             the robot's stops, through the control surface's Safety group (safety.estop, safety.reset,
+                             safety.power_loss, safety.power_restore). A refused reset is reported with its reason, not
+                             raised: it is an answer.
+  safety                     the stops' state and status line, the wheels' stop brakes, every motor's value and command
   curb                       the curb crossing: phase, status, step and crossing height, the chassis
+  stats                      the last crossing's measurements (times, stops, attitude, the rider's acceleration, margins)
+  status                     curb.status: the panel's "Curb status" words and how much they need the rider
+  level                      the level assist (switch it with: set level.assist 1 / 0): its state and words, the
+                             base's tilt, the reach left, the speed scale, each lift's command and what is on top of it
+  expect_status <words...>   curb.status begins with those words (e.g. "Faulted:", "Crossing up")
   release <control id>       release it
   pad <key> <value> [...]    gamepad keys at values (URammsInputTestLibrary: through Enhanced Input)
   pad_key <key> <down|up>    a gamepad button (or any key) pressed or let go
@@ -80,14 +92,17 @@ if op[0] == "begin":
     if ues.get_game_world() is not None:
         les.editor_request_end_play()
         raise RuntimeError("PIE was running -- stopped it; run begin again")
-    if not les.load_level(MAP):
-        raise RuntimeError("could not load " + MAP)
+    level = op[1] if len(op) > 1 else MAP
+    if not les.load_level(level):
+        raise RuntimeError("could not load " + level)
+    unreal.RammsRobotCatalog.set_console_robot("rammp_gen1")
     les.editor_request_begin_play()
-    log("PIE requested on " + MAP)
+    log("PIE requested on " + level)
 elif op[0] == "end":
     stop_stick()
     if ues.get_game_world() is not None:
         les.editor_request_end_play()
+    unreal.RammsRobotCatalog.set_console_robot("")
     log("PIE ended")
 else:
     w, pawn, base, cs, chassis = pawn_and_parts()
@@ -107,6 +122,19 @@ else:
         if not cs.set_control(op[1], float(op[2]), SRC):
             raise RuntimeError("set_control(%s, %s) refused" % (op[1], op[2]))
         log("set %s %s" % (op[1], op[2]))
+    elif op[0] in ("estop", "reset", "power_loss", "power_restore"):
+        ok = cs.trigger_control("safety." + op[0], SRC)
+        log("%s -> %s | state %d | %s" % (op[0], ok, int(round(cs.get_control_value("safety.state"))), cs.get_control_text("safety.status")))
+    elif op[0] == "safety":
+        severity = int(round(cs.get_control_value("safety.status")))
+        log("safety state %d (0 running, 1 e-stop, 2 power lost, 3 both) | [%s] %s | stop brakes %s" % (
+            int(round(cs.get_control_value("safety.state"))), ("info", "attention", "fault")[max(0, min(severity, 2))],
+            cs.get_control_text("safety.status"), "closed" if base.are_stop_brakes_closed() else "open"))
+        for motor in [str(n) for n in base.get_motor_ids()]:
+            own = base.get_motor_command(motor)
+            own = own[-1] if isinstance(own, tuple) else own
+            log("  %s: at %+.4f, rate %+.4f, command %s" % (motor, base.get_motor_value(motor), base.get_motor_velocity(motor),
+                                                          "none" if own is None else "%+.4f" % own))
     elif op[0] == "trigger":
         ok = cs.trigger_control(op[1], SRC)
         log("trigger %s -> %s" % (op[1], ok))
@@ -119,6 +147,38 @@ else:
         step, height = curb.get_crossing()
         log("curb %s | %s | step %+.1f cm, crossing height %.1f cm | chassis (%.1f, %.1f, %.1f) pitch %+.1f" % (
             curb.get_phase().name, curb.get_status(), step, height, loc.x, loc.y, loc.z, rot.pitch))
+    elif op[0] in ("status", "expect_status"):
+        # curb.status, as the panel shows it: its words, and its value the severity (0 info, 1 attention, 2 fault).
+        words = cs.get_control_text("curb.status")
+        severity = int(round(cs.get_control_value("curb.status")))
+        log("status [%s] %s" % (("info", "attention", "fault")[max(0, min(severity, 2))], words))
+        want = " ".join(op[1:])
+        if op[0] == "expect_status" and not words.startswith(want):
+            raise RuntimeError("curb.status is %r, not %r..." % (words, want))
+    elif op[0] == "level":
+        # level.state: 0 off, 1 levelling, 2 holding, 3 giving back, 4 standing by, 5 waiting, 6 faulted.
+        severity = int(round(cs.get_control_value("level.status")))
+        log("level assist %s | state %d | [%s] %s | tilt %.2f deg, reach left %.2f, speed scale %.2f" % (
+            "on" if cs.get_control_value("level.assist") > 0.5 else "off", int(round(cs.get_control_value("level.state"))),
+            ("info", "attention", "fault")[max(0, min(severity, 2))], cs.get_control_text("level.status"),
+            cs.get_control_value("level.tilt"), cs.get_control_value("level.reach"), cs.get_control_value("level.speed_scale")))
+        for motor in ("elevator_l", "elevator_r", "rear_lift", "front_arm"):
+            # (Its own command, which the lift controller and a crossing write; None while nothing has commanded it.)
+            own = base.get_motor_command(motor)
+            own = own[-1] if isinstance(own, tuple) else own
+            log("  %s: command %s, level offset %+.4f, at %+.4f" % (
+                motor, "none" if own is None else "%+.4f" % own, base.get_motor_command_offset(motor), base.get_motor_value(motor)))
+    elif op[0] == "stats":
+        s = pawn.get_component_by_class(unreal.RammsRammpGen1CurbController).get_stats()
+        frame = ("frame %.1f cm over the edge (%s)" % (s.min_frame_clearance_cm, s.min_clearance_phase.name)
+                 if s.frame_measured else "frame never over the edge")
+        log("stats: %.1f s (front at the edge -> rear down %.1f s, -> end %.1f s); %d stops, %.1f s stopped; pitch %.1f deg, "
+            "roll %.1f, rate %.1f deg/s; rider peak %.2f m/s^2 (fore/aft %.2f, vertical %.2f), RMS %.2f; stability margin "
+            "%.1f cm (%s); %s" % (
+                s.crossing_seconds, s.edge_to_rear_down_seconds, s.edge_to_end_seconds, s.stops, s.seconds_stopped,
+                s.max_abs_pitch_deg, s.max_abs_roll_deg, s.max_pitch_rate_deg_s, s.peak_rider_accel_ms2,
+                s.peak_rider_fore_aft_accel_ms2, s.peak_rider_vertical_accel_ms2, s.rms_rider_accel_ms2,
+                s.min_stability_margin_cm, s.min_margin_phase.name, frame))
     elif op[0] == "release":
         cs.release_control(op[1], SRC)
         log("released %s" % op[1])

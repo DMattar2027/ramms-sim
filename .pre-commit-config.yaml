@@ -8,3 +8,15 @@ repos:
           ^Plugins/
           )
         types_or: [c++, c]
+-   repo: local
+    hooks:
+    -   id: no-private-content
+        name: public Config, Content and Source name nothing under /RammsPrivateAssets/
+        entry: python Scripts/check_no_private_refs.py
+        language: python
+        files: ^(Config|Content|Source)/
+    -   id: public-curb-history
+        name: public curb and level history carries no private robot, repository or local path
+        entry: python Scripts/check_public_history.py
+        language: python
+        files: ^Docs/(curb|level)-performance/

@@ -13,7 +13,18 @@ holonomic drive; E/Q linkage height; Y/H T/B Z/X C/V four
 motor groups; N / Home camera; I/K J/L U/O arm move, arrows + M/. arm rotate,
 R resync; [ ] G gripper; Backspace / P / Slash sim reset / pause / step; 1-7
 sim debug toggles; Tab drive mode; Enter curb assist on/off, End held stop
-the crossing. Mouse orbit / wheel zoom stay on the camera component.
+the crossing; F emergency stop, = held (1 s) reset it, Page Down cut power
+(a simulated power loss), Page Up held (1 s) restore power. Mouse orbit / wheel zoom stay on
+the camera component.
+
+The robot's stops (its control surface's Safety group: safety.estop,
+safety.reset, safety.power_loss, safety.power_restore) are in every robot
+family's map. Setting one is a press; undoing one is a held key, so that
+neither is done by a key brushed in passing. A stop set at the robot's own
+controls (these keys, the gamepad, the HUD's buttons) is undone at any of
+them, and only there (or by the console's developer override). Only a real
+key or button counts: an action fed by ControlInput's InjectAction is asked
+as a script, as a Blueprint's or Remote Control's call is.
 
 Gamepad (Xbox names; PlayStation in brackets):
 
@@ -21,11 +32,14 @@ Gamepad (Xbox names; PlayStation in brackets):
                     differential drive (and a curb crossing), strafes on a
                     holonomic one -- the drive stick's X follows the live
                     mode's pairing (RammsControlInputMode.STICK)
-  right stick X     turns a holonomic drive (a 3-axis stick's twist); nothing
-                    on a differential one yet
-  right stick Y     motor group A (the RAMMP Gen1's drive-wheel elevators)
+  right stick       the camera: looks around (first person) or orbits
+                    (camera.orbit_yaw / camera.orbit_pitch) -- unless a
+                    shoulder button is held, which makes it one of these:
+  LB [L1] + right stick Y   motor group A (the RAMMP Gen1's drive-wheel elevators)
+  LB [L1] + right stick X   motor group C (the RAMMP Gen1's caster arms)
+  RB [R1] + right stick X   turns a holonomic drive (a 3-axis stick's twist);
+                            nothing on a differential one
   RT / LT [R2/L2]   motor group B +/- (the RAMMP Gen1's drive-wheel translators)
-  RB / LB [R1/L1]   motor group C +/- (the RAMMP Gen1's caster arms)
   A [Cross]         curb assist on/off (with it on, drive at a curb to cross it)
   B [Circle] held   stop the curb crossing (held 0.5 s)
   X [Square] held   seat to rest (held 0.5 s)
@@ -34,9 +48,15 @@ Gamepad (Xbox names; PlayStation in brackets):
   View [Create]     next drive mode (the selector's CycleModeIds)
   Menu [Options]    pause the simulation
   right stick click camera reset
+  left stick click  emergency stop (the one button left; reset it with the
+                    keyboard's = held or the HUD: no button is free to hold)
 
-Sticks get a radial (left) / axial (right X) dead zone here, since Enhanced
-Input does not apply DefaultInput.ini's AxisConfig dead zones. The drive
+The shoulder buttons are chords (Enhanced Input's ChordAction trigger on
+IA_Ramms_PadLift / IA_Ramms_PadTwist, which nothing binds): held, they take the
+right stick off the camera (a ChordBlocker on its mapping) and onto what they
+name. Sticks get a radial (left, right on the camera) / axial (a right-stick
+axis on its own) dead zone here, since Enhanced Input does not apply
+DefaultInput.ini's AxisConfig dead zones. The drive
 stick is one 3-D action (X lateral, Y forward, Z twist) so that a 3-axis
 joystick or a space mouse can be mapped onto the same action later.
 """
@@ -84,9 +104,11 @@ def modifier(imc, cls, **props):
     return m
 
 
-def mapping(imc, ia, key_name, negate=False, swizzle=None, dead_zone=None, hold=None):
+def mapping(imc, ia, key_name, negate=False, swizzle=None, dead_zone=None, hold=None, chord=None, blocked_by=()):
     """dead_zone: (type, lower) -- applied first, on the key's own axes; hold:
-    seconds the key must be held before the action triggers (once)."""
+    seconds the key must be held before the action triggers (once); chord: an
+    action that must be triggering too (a held shoulder button); blocked_by:
+    actions that, while triggering, keep this mapping from triggering."""
     m = unreal.EnhancedActionKeyMapping()
     m.set_editor_property("action", ia)
     m.set_editor_property("key", key(key_name))
@@ -100,9 +122,15 @@ def mapping(imc, ia, key_name, negate=False, swizzle=None, dead_zone=None, hold=
     if swizzle:
         mods.append(modifier(imc, unreal.InputModifierSwizzleAxis, order=swizzle))
     m.set_editor_property("modifiers", mods)
+    triggers = []
     if hold:
-        m.set_editor_property("triggers", [modifier(imc, unreal.InputTriggerHold, hold_time_threshold=hold,
-                                                    is_one_shot=True)])
+        triggers.append(modifier(imc, unreal.InputTriggerHold, hold_time_threshold=hold, is_one_shot=True))
+    if chord:
+        triggers.append(modifier(imc, unreal.InputTriggerChordAction, chord_action=chord))
+    for blocker in blocked_by:
+        triggers.append(modifier(imc, unreal.InputTriggerChordBlocker, chord_action=blocker))
+    if triggers:
+        m.set_editor_property("triggers", triggers)
     return m
 
 
@@ -161,6 +189,9 @@ TRIGGER_DEAD = 0.1
 # How long the buttons that stop a curb crossing or move the seat to rest must
 # be held (s): neither is to happen from a thumb brushing the pad.
 HOLD_S = 0.5
+# How long the keys that undo a stop (the emergency stop's reset, the power's
+# restore) must be held (s): longer, as these let the robot move again.
+UNDO_HOLD_S = 1.0
 
 ensure_dir(ROOT)
 ensure_dir(ACTIONS)
@@ -180,6 +211,10 @@ IA = {
     "MotorGroupD": action("IA_Ramms_MotorGroupD", VT.AXIS1D),
     "CameraNext": action("IA_Ramms_CameraNext", VT.BOOLEAN),
     "CameraReset": action("IA_Ramms_CameraReset", VT.BOOLEAN),
+    "CameraLook": action("IA_Ramms_CameraLook", VT.AXIS2D),     # X yaw, Y pitch
+    # The gamepad's shoulder buttons as chords for the right stick; nothing binds them.
+    "PadLift": action("IA_Ramms_PadLift", VT.BOOLEAN),
+    "PadTwist": action("IA_Ramms_PadTwist", VT.BOOLEAN),
     "ArmMove": action("IA_Ramms_ArmMove", VT.AXIS3D),           # X fwd, Y strafe, Z up
     "ArmRotate": action("IA_Ramms_ArmRotate", VT.AXIS3D),       # X yaw, Y pitch, Z roll
     "ArmResync": action("IA_Ramms_ArmResync", VT.BOOLEAN),
@@ -189,6 +224,11 @@ IA = {
     "SimReset": action("IA_Ramms_SimReset", VT.BOOLEAN),
     "SimPause": action("IA_Ramms_SimPause", VT.BOOLEAN),
     "SimStep": action("IA_Ramms_SimStep", VT.BOOLEAN),
+    # The robot's stops.
+    "EStop": action("IA_Ramms_EStop", VT.BOOLEAN),
+    "EStopReset": action("IA_Ramms_EStopReset", VT.BOOLEAN),
+    "PowerLoss": action("IA_Ramms_PowerLoss", VT.BOOLEAN),
+    "PowerRestore": action("IA_Ramms_PowerRestore", VT.BOOLEAN),
 }
 for i in range(1, 8):
     IA["SimDebug%d" % i] = action("IA_Ramms_SimDebug%d" % i, VT.BOOLEAN)
@@ -215,7 +255,11 @@ maps = [
     mapping(imc, IA["DriveStick"], "E", swizzle=Sw.ZYX),
     mapping(imc, IA["DriveStick"], "Q", negate=True, swizzle=Sw.ZYX),
     mapping(imc, IA["DriveStick"], "Gamepad_Left2D", dead_zone=(DZ.RADIAL, STICK_DEAD)),
-    mapping(imc, IA["DriveStick"], "Gamepad_RightX", swizzle=Sw.ZYX, dead_zone=(DZ.AXIAL, STICK_DEAD)),
+    mapping(imc, IA["DriveStick"], "Gamepad_RightX", swizzle=Sw.ZYX, dead_zone=(DZ.AXIAL, STICK_DEAD), chord=IA["PadTwist"]),
+    # The right stick is the camera's, unless a shoulder button makes it a lift's or the twist.
+    mapping(imc, IA["PadLift"], "Gamepad_LeftShoulder"),
+    mapping(imc, IA["PadTwist"], "Gamepad_RightShoulder"),
+    mapping(imc, IA["CameraLook"], "Gamepad_Right2D", dead_zone=(DZ.RADIAL, STICK_DEAD), blocked_by=(IA["PadLift"], IA["PadTwist"])),
     mapping(imc, IA["DriveMode"], "Tab"),
     mapping(imc, IA["DriveMode"], "Gamepad_Special_Left"),
     mapping(imc, IA["CurbCross"], "Enter"),
@@ -231,15 +275,14 @@ maps = [
     mapping(imc, IA["LinkageHeight"], "Q", negate=True),
     mapping(imc, IA["MotorGroupA"], "Y"),
     mapping(imc, IA["MotorGroupA"], "H", negate=True),
-    mapping(imc, IA["MotorGroupA"], "Gamepad_RightY", dead_zone=(DZ.AXIAL, STICK_DEAD)),
+    mapping(imc, IA["MotorGroupA"], "Gamepad_RightY", dead_zone=(DZ.AXIAL, STICK_DEAD), chord=IA["PadLift"]),
     mapping(imc, IA["MotorGroupB"], "T"),
     mapping(imc, IA["MotorGroupB"], "B", negate=True),
     mapping(imc, IA["MotorGroupB"], "Gamepad_RightTriggerAxis", dead_zone=(DZ.AXIAL, TRIGGER_DEAD)),
     mapping(imc, IA["MotorGroupB"], "Gamepad_LeftTriggerAxis", negate=True, dead_zone=(DZ.AXIAL, TRIGGER_DEAD)),
     mapping(imc, IA["MotorGroupC"], "Z"),
     mapping(imc, IA["MotorGroupC"], "X", negate=True),
-    mapping(imc, IA["MotorGroupC"], "Gamepad_RightShoulder"),
-    mapping(imc, IA["MotorGroupC"], "Gamepad_LeftShoulder", negate=True),
+    mapping(imc, IA["MotorGroupC"], "Gamepad_RightX", dead_zone=(DZ.AXIAL, STICK_DEAD), chord=IA["PadLift"]),
     mapping(imc, IA["MotorGroupD"], "C"),
     mapping(imc, IA["MotorGroupD"], "V", negate=True),
     mapping(imc, IA["CameraNext"], "N"),
@@ -266,6 +309,12 @@ maps = [
     mapping(imc, IA["SimPause"], "P"),
     mapping(imc, IA["SimPause"], "Gamepad_Special_Right"),
     mapping(imc, IA["SimStep"], "Slash"),
+    # The stops: set with a press, undone only with a key held.
+    mapping(imc, IA["EStop"], "F"),
+    mapping(imc, IA["EStop"], "Gamepad_LeftThumbstick"),
+    mapping(imc, IA["EStopReset"], "Equals", hold=UNDO_HOLD_S),
+    mapping(imc, IA["PowerLoss"], "PageDown"),
+    mapping(imc, IA["PowerRestore"], "PageUp", hold=UNDO_HOLD_S),
 ]
 for i, k in enumerate(["One", "Two", "Three", "Four", "Five", "Six", "Seven"], 1):
     maps.append(mapping(imc, IA["SimDebug%d" % i], k))
@@ -286,12 +335,18 @@ common = [
     binding(IA["SeatReset"], X, "seat.reset"),
     binding(IA["CameraNext"], X, "camera.next"),
     binding(IA["CameraReset"], X, "camera.reset"),
+    binding(IA["CameraLook"], A, "camera.orbit_yaw", cid_y="camera.orbit_pitch"),
     binding(IA["ArmMove"], A, "arm.forward", cid_y="arm.strafe", cid_z="arm.up"),
     binding(IA["ArmRotate"], A, "arm.yaw", cid_y="arm.pitch", cid_z="arm.roll"),
     binding(IA["ArmResync"], X, "arm.resync"),
     binding(IA["GripperOpen"], X, "gripper.open"),
     binding(IA["GripperClose"], X, "gripper.close"),
     binding(IA["GripperToggle"], X, "gripper.toggle"),
+    # The robot's stops: every robot with a robot base publishes them (its surface's Safety group).
+    binding(IA["EStop"], X, "safety.estop"),
+    binding(IA["EStopReset"], X, "safety.reset"),
+    binding(IA["PowerLoss"], X, "safety.power_loss"),
+    binding(IA["PowerRestore"], X, "safety.power_restore"),
 ]
 sim = [
     binding(IA["SimReset"], X, "sim.reset"),
