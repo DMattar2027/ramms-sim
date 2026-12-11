@@ -295,7 +295,7 @@ setp(add_component(bp, unreal.CameraComponent, "TopCamera", parent_var="TopArm")
 
 # 9-axis IMU on the chassis body: its readings are the control panel's "IMU" section. MuJoCo moves the body by its
 # transform (no Chaos velocity), so it differentiates position. Settings: Scripts/environments/environments.json.
-setp(add_component(bp, unreal.RammsNineAxisIMUComponent, "IMU", parent_var="chassis"), use_physics_velocity=False,
+setp(add_component(bp, unreal.RammsNineAxisIMUComponent, "NineAxisIMU", parent_var="chassis"), use_physics_velocity=False,
      update_rate_hz=100.0, show_in_control_panel=True, panel_group="IMU")
 
 # The seat's parts and its occupant on the seat body; the arm's IK and teleop (the arm itself is in the MJCF).
